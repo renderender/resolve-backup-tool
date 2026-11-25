@@ -1,69 +1,73 @@
 # Resolve Backup Tool
 
-<img src="Assets/DiskBackup.png" alt="Resolve Backup Tool App-Icon" width="96">
+English · [Deutsch](README.de.md)
 
-Resolve Backup Tool ist eine native macOS-App für zwei Aufgaben im Schnittalltag:
+<img src="Assets/DiskBackup.png" alt="Resolve Backup Tool app icon" width="96">
 
-1. **DaVinci Resolve sichern und auf einen anderen Mac übertragen.** Die App sichert eine lokale Resolve-Projektbibliothek mit ihren Projekten. Auf Wunsch kommen Benutzerpräferenzen, Systempräferenzen und Tastaturbelegungen dazu. Du kannst mehrere Sicherungsstände behalten und auf dem Ziel-Mac auswählen, welche Bestandteile du einspielst.
-2. **Medienlaufwerke und Ordner mit rsync sichern.** Ziehe Quelllaufwerke oder Ordner in die App, wähle ein Ziellaufwerk und lass die Warteschlange abarbeiten. Bei weiteren Läufen aktualisiert rsync die geänderten Dateien. Für eine zusätzliche Integritätsprüfung kann die App auch die Inhalte unveränderter Dateien per Prüfsumme vergleichen.
+Resolve Backup Tool is a native macOS app for two jobs in a video-editing workflow:
 
-Eine Projektbibliothek enthält die Resolve-Projekte mit ihren Timelines, Schnitten und Verweisen auf Medien. **Das Quellmaterial selbst liegt üblicherweise separat.** Für einen Rechnerwechsel sicherst du deshalb Bibliothek und Einstellungen über die Resolve-Zeile und die Medien über die Laufwerks- oder Ordner-Backups. Falls die Medien auf dem Ziel-Mac unter anderen Pfaden liegen, verknüpfst du sie in Resolve erneut.
+1. **Back up DaVinci Resolve and move it to another Mac.** Save a local project library and optionally include user preferences, system preferences, and keyboard mappings. Keep multiple versions and choose what to restore.
+2. **Back up media drives and folders with rsync.** Drag sources into the app, choose a destination drive, and run the queue. Later runs copy new or changed files. Optional checksum verification also compares the contents of unchanged files.
+
+A Resolve project library contains projects, timelines, and references to media. Back up the source media separately using the drive and folder workflow. If the media paths change on the destination Mac, relink the clips in Resolve.
 
 ## Screenshots
 
-Anonymisierte Aufnahmen der App mit Beispielpfaden.
+Anonymized screenshots with example paths.
 
-<img src="docs/images/main-window.jpg" alt="Resolve Backup Tool Hauptfenster mit Zielen für Laufwerks- und Resolve-Backups" width="640">
+<img src="docs/images/main-window.jpg" alt="Resolve Backup Tool main window showing the drive and Resolve backup destinations" width="640">
 
-<img src="docs/images/settings.jpg" alt="Einstellungen für Sprache, Verifizierung, Ausschlüsse und Resolve-Sicherungen" width="480">
+<img src="docs/images/settings.jpg" alt="Settings for language, verification, exclusions, and Resolve backups" width="480">
 
 ## Installation
 
-Voraussetzung ist ein **Mac mit Apple Silicon und macOS 13 oder neuer**. Entpacke das Setup-ZIP, öffne **Install Resolve Backup Tool.app** und klicke auf **Install** oder **Update**. Bei einer Neuinstallation nutzt das Setup automatisch `/Applications`, falls beschreibbar, sonst `~/Applications`. Vorhandene Kopien erkennt es dort anhand der Bundle-ID, auch wenn die App umbenannt wurde. Liegen mehrere Kopien vor, kannst du die zu aktualisierende Installation wählen. Das Update ersetzt die App am bestehenden Pfad und verwendet dieselben Benutzereinstellungen.
+Requires **Apple silicon and macOS 13 or later**. Build the setup using the instructions below, open **Install Resolve Backup Tool.app**, and click **Install** or **Update**.
 
-Das Setup ist lokal signiert und nicht notariell von Apple geprüft. Die App startet auf Englisch. Unter **Settings → Language** kannst du Deutsch wählen.
+For a new installation, setup uses `/Applications` if writable and otherwise uses `~/Applications`. It finds existing copies in either folder by bundle ID, including renamed copies. If it finds more than one, choose the copy to update. Updates replace the chosen app in place and preserve its settings.
 
-## Medienlaufwerke und Ordner sichern
+Setup is locally signed and is not notarized by Apple. The app starts in English. To switch to German, open **Settings → Language**.
 
-1. Ziehe ein oder mehrere Laufwerke oder Ordner aus dem Finder in die Ablagefläche.
-2. Klicke in der Zeile **Drives / Folders** auf **Backup destination** und wähle das Ziellaufwerk.
-3. **Compare** zeigt neue, geänderte und unveränderte Dateien. **Start backup** arbeitet die Quellen der Reihe nach ab. Jobkarten zeigen den Dateizähler, den aktuellen Quellpfad und den datenbasierten Fortschritt. Der Gesamtbalken zeigt eine Schätzung für die verbleibende Kopierzeit, sobald die nötigen Daten vorliegen.
-4. Über **Log…** kannst du Ergebnisse und Fehler ansehen und speichern.
+## Back up media drives and folders
 
-Aus `/Volumes/FOTOS/` wird bei einem Ziel namens `BACKUP` beispielsweise `/Volumes/BACKUP/FOTOS/`. Die Unterordnerstruktur bleibt erhalten. Dateien, die nur am Ziel liegen, werden behalten. Bereits vorhandene Dateien mit demselben Pfad können beim Backup aktualisiert werden. Quelle und Ziel müssen auf verschiedenen Laufwerken liegen.
+1. Drag drives and folders from Finder into the drop area.
+2. In **Drives / Folders**, click **Backup destination** and select the target drive.
+3. **Compare** lists new, changed, and unchanged files. **Start backup** processes the sources in order. Each job card shows the file count, the current source path, and progress by data transferred. The overall bar estimates remaining copy time when enough data is available.
+4. Open **Log…** to review or save the results.
 
-Der Standardvergleich nutzt Dateigröße und Änderungszeit. Unter **Settings** kannst du die Vollprüfung nach jedem Kopiervorgang einschalten. Bei ausgeschalteter Vollprüfung erinnert die App nach zehn erfolgreichen Läufen mit Laufwerken oder Ordnern an eine einmalige Vollprüfung. Ein vollständiger Prüfsummenvergleich liest auch unveränderte Dateien auf beiden Seiten und kann bei großen Medienbeständen entsprechend lange dauern.
+With a destination named `BACKUP`, the contents of `/Volumes/FOOTAGE/` go to `/Volumes/BACKUP/FOOTAGE/`. The folder structure is preserved. Files already on the destination can be updated when they have the same relative path. Files found only on the destination are kept. Source and destination must be on different drives.
 
-Spotlight-Index und Papierkörbe von macOS und Windows sind am Stamm eines Quelllaufwerks standardmäßig ausgeschlossen. Die Ausschlüsse lassen sich einzeln ändern und gelten für Vergleich, Kopie und Vollprüfung. Das Auswerfen externer Laufwerke und der Ruhezustand nach erfolgreichem Abschluss sind optional. Wenn macOS den Zugriff verweigert, hilft der Berechtigungsdialog beim Öffnen der Systemeinstellungen. Manche Pfade unterliegen zusätzlich den Dateirechten des Benutzerkontos.
+The standard comparison uses file size and modification time. In **Settings**, you can enable full verification after each copy. If full verification is off, the app suggests a one-time verification after ten successful drive or folder backup runs. Full verification reads unchanged files on both sides and can take time with large media collections.
 
-## Resolve sichern und auf einen anderen Mac übertragen
+The Spotlight index and macOS and Windows trash folders at a source drive’s root are excluded by default. Each exclusion can be changed individually and applies to comparison, copying, and verification. Ejecting external drives and putting the Mac to sleep after a successful run are optional. The app can direct you to System Settings if macOS denies access. Some locations also require the appropriate file permissions for your account.
 
-**Auf dem Quell-Mac**
+## Back up and transfer DaVinci Resolve
 
-1. Beende DaVinci Resolve. Wähle in der Resolve-Zeile unter **Backup destination** den Ordner, in dem das Tool `DR_Backup` anlegt.
-2. Aktiviere unter **Settings** die gewünschten Benutzerpräferenzen, Systempräferenzen und Tastaturbelegungen. Unter **Version retention** kannst du 1, 5, 10 oder unbegrenzt viele Sicherungsstände wählen.
-3. Klicke auf **Database & preferences**, um Resolve direkt zu sichern. Mit dem Kästchen **Backup** nimmst du Resolve einmalig in den nächsten Lauf der normalen Warteschlange auf.
-4. Das Tool sucht unter `~/Library/Application Support/Blackmagic Design/DaVinci Resolve` und `/Library/Application Support/Blackmagic Design/DaVinci Resolve` nach `Resolve Project Library` und `Resolve Disk Database`. Bei mehreren Treffern helfen Pfad, Projektzahl und eine Vorschau der Projektnamen bei der Auswahl.
+### On the source Mac
 
-**Auf dem Ziel-Mac**
+1. Quit Resolve. In the Resolve row, click **Backup destination** and select the folder in which the app will create `DR_Backup`.
+2. In **Settings**, select any user preferences, system preferences, or keyboard mappings you want to include. Under **Version retention**, choose to keep 1, 5, 10, or all versions.
+3. Click **Database & preferences** to back up Resolve immediately. To include it once in the next regular backup run, select **Backup** in the Resolve row.
+4. The app looks for `Resolve Project Library` and `Resolve Disk Database` under both `~/Library/Application Support/Blackmagic Design/DaVinci Resolve` and `/Library/Application Support/Blackmagic Design/DaVinci Resolve`. When it finds multiple libraries, their paths, project counts, and project names help you choose.
 
-1. Beende Resolve, wenn du in vorhandene Bibliotheken oder Einstellungen einspielst. Öffne **Tools → Restore Resolve database…** und wähle `DR_Backup` oder dessen übergeordneten Ordner.
-2. Wähle die Version anhand ihres Zeitstempels. Prüfe die Projektvorschau der Sicherung und der Zielbibliothek. Bei mehreren erkannten Zielbibliotheken wählst du den produktiven Pfad ausdrücklich.
-3. Wähle Projektbibliothek, Benutzerpräferenzen, Systempräferenzen und Tastaturbelegungen einzeln aus. Es lassen sich auch nur die Einstellungen übernehmen. Die verfügbare Auswahl hängt vom Sicherungsstand ab. Prüfe Systempräferenzen besonders, wenn Medienpfade oder angeschlossene Hardware auf dem Ziel-Mac anders sind.
-4. Bei der produktiven Wiederherstellung wird die Bibliothek als Ganzes ersetzt. Standardmäßig bietet die App vorher eine verifizierte Sicherung der bisherigen Bibliothek an einem frei gewählten Ziel an. Alternativ lässt sich die neue Bibliothek separat ablegen und anschließend über **Project Libraries → Connect** in Resolve verbinden.
+### On the destination Mac
 
-Die automatische Suche deckt lokale Bibliotheken an den genannten Standardpfaden ab. Für benutzerdefinierte Bibliothekspfade, Netzwerk- und Cloud-Bibliotheken gibt es derzeit keinen automatisierten Transfer. Das Tool importiert keine separat gespeicherten Medien, die Resolve-Registrierung anderer Bibliotheken oder Bin-Ansichten als eigenen Einstellungstyp. Einzelprojekte lassen sich in Resolve über Projektdateien oder Projektarchive exportieren und importieren.
+1. Quit Resolve if you are replacing an existing library or restoring preferences. Open **Tools → Restore Resolve database…** and select `DR_Backup` or its parent folder.
+2. Choose a version by timestamp. Review the project previews for the backup and the destination. If multiple destination libraries are found, select the one you intend to replace.
+3. Select the project library, user preferences, system preferences, and keyboard mappings individually. You can restore preferences on their own. Check system preferences for media paths and connected hardware that may differ on this Mac.
+4. Restoring to the active Resolve location replaces the entire selected library. By default, the app offers to create a verified backup of the existing library at a destination you choose. You can also save the library separately and connect it in Resolve via **Project Libraries → Connect**.
 
-## Entwicklung
+Automatic discovery covers local libraries at the standard locations above. The app does not automate transfers of libraries in custom locations or network or cloud libraries. Restore does not import separately stored media, the registry of other Resolve libraries, or bin views as a separate preference category. Use Resolve’s project export or project archive workflow to transfer individual projects.
 
-Voraussetzungen sind macOS und die Xcode Command Line Tools. Im Repository ausführen:
+## Development
 
-| Befehl | Ergebnis |
+Requires macOS and the Xcode Command Line Tools.
+
+| Command | Result |
 |---|---|
-| `./build-app.sh` | App unter `build/Resolve Backup Tool.app` |
-| `./build-setup.sh` | GUI-Installer unter `build/Install Resolve Backup Tool.app` |
-| `./test-backup.sh` | Regressionstests gegen temporäre Verzeichnisse und das verfügbare rsync |
+| `./build-app.sh` | App at `build/Resolve Backup Tool.app` |
+| `./build-setup.sh` | GUI installer at `build/Install Resolve Backup Tool.app` |
+| `./test-backup.sh` | Regression tests using temporary folders and the available rsync |
 
-Beende Resolve vor den Regressionstests. Sie prüfen unter anderem Kopie und Verifizierung, Stopp, Versionsaufbewahrung, die Erkennung von Bibliotheken und die Wiederherstellung mit Testdaten. Der Swift-Code lässt sich über `Package.swift` in Xcode öffnen. Die App nutzt Homebrew-rsync, wenn es an einem der Standardpfade installiert ist, sonst das macOS-eigene rsync.
+Quit Resolve before running the regression tests. They cover copying, verification, stopping jobs, version retention, library discovery, and restores with test data. Open `Package.swift` in Xcode to browse the Swift code. The app uses Homebrew rsync when available at a standard Homebrew path and falls back to the version shipped with macOS.
 
-`Sources/DiskBackup/` enthält die App und die Backup-/Restore-Logik. `Setup/` enthält den Installer. `Tests/` enthält die Regressionstests. Das Repository enthält Quellcode und Buildskripte. Lokale Build-Ausgaben, installierte Apps, Einstellungen und Backup-Archive gehören nicht hinein.
+`Sources/DiskBackup/` contains the app and backup/restore logic. `Setup/` contains the installer. `Tests/` contains the regression tests. Build output, installed apps, user settings, and backup archives are kept outside the repository.
