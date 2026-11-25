@@ -1,11 +1,21 @@
 # Resolve Backup Tool
 
+<img src="Assets/DiskBackup.png" alt="Resolve Backup Tool App-Icon" width="96">
+
 Resolve Backup Tool ist eine native macOS-App für zwei Aufgaben im Schnittalltag:
 
 1. **DaVinci Resolve sichern und auf einen anderen Mac übertragen.** Die App sichert eine lokale Resolve-Projektbibliothek mit ihren Projekten. Auf Wunsch kommen Benutzerpräferenzen, Systempräferenzen und Tastaturbelegungen dazu. Du kannst mehrere Sicherungsstände behalten und auf dem Ziel-Mac auswählen, welche Bestandteile du einspielst.
 2. **Medienlaufwerke und Ordner mit rsync sichern.** Ziehe Quelllaufwerke oder Ordner in die App, wähle ein Ziellaufwerk und lass die Warteschlange abarbeiten. Bei weiteren Läufen aktualisiert rsync die geänderten Dateien. Für eine zusätzliche Integritätsprüfung kann die App auch die Inhalte unveränderter Dateien per Prüfsumme vergleichen.
 
 Eine Projektbibliothek enthält die Resolve-Projekte mit ihren Timelines, Schnitten und Verweisen auf Medien. **Das Quellmaterial selbst liegt üblicherweise separat.** Für einen Rechnerwechsel sicherst du deshalb Bibliothek und Einstellungen über die Resolve-Zeile und die Medien über die Laufwerks- oder Ordner-Backups. Falls die Medien auf dem Ziel-Mac unter anderen Pfaden liegen, verknüpfst du sie in Resolve erneut.
+
+## Screenshots
+
+Anonymisierte Aufnahmen der App mit Beispielpfaden.
+
+<img src="docs/images/main-window.jpg" alt="Resolve Backup Tool Hauptfenster mit Zielen für Laufwerks- und Resolve-Backups" width="640">
+
+<img src="docs/images/settings.jpg" alt="Einstellungen für Sprache, Verifizierung, Ausschlüsse und Resolve-Sicherungen" width="480">
 
 ## Installation
 
