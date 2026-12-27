@@ -104,8 +104,11 @@ struct Rsync {
         return Rsync(executable: "/usr/bin/rsync", modern: false)
     }
 
-    func arguments(source: URL, destination: URL, dryRun: Bool, filters: [String] = []) -> [String] {
-        var args = ["-a", "--itemize-changes", "--out-format=DB|%i|%l|%n"]
+    func arguments(source: URL, destination: URL, dryRun: Bool, filters: [String] = [],
+                   includeUnchanged: Bool = false) -> [String] {
+        // openrsync supports -ii but ignores a repeated --itemize-changes.
+        let itemization = includeUnchanged ? "-ii" : "--itemize-changes"
+        var args = ["-a", itemization, "--out-format=DB|%i|%l|%n"]
         if dryRun {
             args.append("--dry-run")
         } else {
@@ -128,7 +131,8 @@ struct Rsync {
         }
     }
 
-    func run(_ arguments: [String], control: RunControl = RunControl(), line: (String) -> Void) throws -> Int32 {
+    func run(_ arguments: [String], control: RunControl = RunControl(),
+             idleTimeout: TimeInterval? = nil, line: (String) -> Void) throws -> Int32 {
         let pipe = Pipe()
         let child = try control.spawn { try start(arguments, pipe: pipe) }
         pipe.fileHandleForWriting.closeFile()
@@ -142,7 +146,25 @@ struct Rsync {
         var pending = [UInt8]()
         let descriptor = pipe.fileHandleForReading.fileDescriptor
         var buffer = [UInt8](repeating: 0, count: 16_384)
+        var lastOutput = control.activeTime
+        var readiness = pollfd(fd: descriptor, events: Int16(POLLIN), revents: 0)
         while true {
+            if let idleTimeout {
+                let ready = Darwin.poll(&readiness, 1, 1000)
+                if ready < 0 {
+                    if errno == EINTR { continue }
+                    throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+                }
+                if ready == 0 {
+                    try control.checkpoint()
+                    if control.activeTime - lastOutput >= idleTimeout {
+                        throw BackupError(L("Comparison stopped after five minutes without rsync output. Check the source and destination drives.",
+                                            "Vergleich nach fünf Minuten ohne rsync-Ausgabe beendet. Prüfe Quell- und Ziellaufwerk."))
+                    }
+                    continue
+                }
+                lastOutput = control.activeTime
+            }
             let count = Darwin.read(descriptor, &buffer, buffer.count)
             if count == 0 { break }
             if count < 0 {
@@ -186,6 +208,7 @@ struct ItemChange {
         self.relativePath = Self.decodePath(String(fields[3]))
     }
 
+    var isUnchanged: Bool { code.first == "." && code.dropFirst(2).allSatisfy { $0 == " " } }
     var isFile: Bool { code.dropFirst().first == "f" }
     var isNew: Bool { code.dropFirst(2).contains("+") }
     var transfersData: Bool { isFile && code.first == ">" }
@@ -221,8 +244,12 @@ struct Comparison {
     var bytes: Int64 = 0
     var filesToTransfer = 0
 
-    mutating func add(_ line: String, destination: URL) {
-        guard let item = ItemChange(line), item.isFile else { return }
+    mutating func add(_ item: ItemChange, destination: URL) {
+        guard item.isFile else { return }
+        if item.isUnchanged {
+            unchanged += 1
+            return
+        }
         // openrsync can emit this code for new files beneath a missing destination directory.
         let missing = item.code == ">f......." && !FileManager.default.fileExists(
             atPath: destination.appendingPathComponent(item.relativePath).path
@@ -232,38 +259,6 @@ struct Comparison {
             bytes += item.size
             filesToTransfer += 1
         }
-    }
-
-    mutating func countUnchanged(in source: URL, control: RunControl? = nil,
-                                 exclusions: Set<SystemFolderExclusion> = [],
-                                 reportError: @escaping (URL, Error) -> Void = { _, _ in }) throws -> Bool {
-        var encounteredError = false
-        guard let tree = FileManager.default.enumerator(
-            at: source, includingPropertiesForKeys: [.isRegularFileKey, .isDirectoryKey], errorHandler: { path, error in
-                encounteredError = true
-                reportError(path, error)
-                return true
-            }
-        ) else { throw BackupError(L("The source files could not be counted.", "Die Quelldateien konnten nicht gezählt werden.")) }
-        var count = 0
-        for case let url as URL in tree {
-            try control?.checkpoint()
-            do {
-                let properties = try url.resourceValues(forKeys: [.isRegularFileKey, .isDirectoryKey])
-                if properties.isDirectory == true, tree.level == 1,
-                   let exclusion = SystemFolderExclusion(rawValue: url.lastPathComponent),
-                   exclusions.contains(exclusion) {
-                    tree.skipDescendants()
-                } else if properties.isRegularFile == true {
-                    count += 1
-                }
-            } catch {
-                encounteredError = true
-                reportError(url, error)
-            }
-        }
-        unchanged = max(0, count - new - changed)
-        return encounteredError
     }
 }
 

@@ -6,6 +6,7 @@ struct BackupTests {
         let tests = BackupTests()
         try tests.testItemizedOutput()
         tests.testStopRunningProcess()
+        try tests.testSilentComparisonTimeout()
         try tests.testVerificationReminder()
         try tests.testVolumeExclusions()
         tests.testFileAndByteProgress()
@@ -169,7 +170,6 @@ struct BackupTests {
             let fm = FileManager.default
             let source = try directory("source", in: root).url
             let target = try directory("target", in: root).url
-            let exclusions = SystemFolderExclusion.defaults
             let filters = SystemFolderExclusion.allCases.map(\.rsyncFilter)
             for folder in SystemFolderExclusion.allCases {
                 for base in [source, target] {
@@ -183,14 +183,18 @@ struct BackupTests {
             try Data("nested".utf8).write(to: nested.appendingPathComponent("file"))
             let rsync = Rsync.installed
             var result = Comparison()
-            let dry = rsync.arguments(source: source, destination: target, dryRun: true, filters: filters)
-            equal(try rsync.run(dry) { result.add($0, destination: target) }, 0)
-            expectFalse(try result.countUnchanged(in: source, exclusions: exclusions))
+            let dry = rsync.arguments(source: source, destination: target, dryRun: true, filters: filters, includeUnchanged: true)
+            equal(try rsync.run(dry) { if let item = ItemChange($0) { result.add(item, destination: target) } }, 0)
             equal(result.new, 1)
             equal(result.unchanged, 0)
             let copy = rsync.arguments(source: source, destination: target, dryRun: false, filters: filters)
             equal(try rsync.run(copy) { _ in }, 0)
             expect(fm.fileExists(atPath: target.appendingPathComponent("folder/.Trashes/file").path))
+            result = Comparison()
+            equal(try rsync.run(dry) { if let item = ItemChange($0) { result.add(item, destination: target) } }, 0)
+            equal(result.unchanged, 1)
+            equal(result.new, 0)
+            equal(result.changed, 0)
             for folder in SystemFolderExclusion.allCases {
                 equal(try Data(contentsOf: target.appendingPathComponent(folder.rawValue + "/keep")), Data("target".utf8))
             }
@@ -211,6 +215,16 @@ struct BackupTests {
         expectFalse(reminder.scheduled)
         for _ in 1..<VerificationReminder.interval { expectFalse(reminder.recordSuccess(verified: false)) }
         expect(reminder.recordSuccess(verified: false))
+    }
+
+    func testSilentComparisonTimeout() throws {
+        let start = ProcessInfo.processInfo.systemUptime
+        do {
+            _ = try Rsync(executable: "/bin/sleep", modern: false).run(["30"], idleTimeout: 1) { _ in }
+            preconditionFailure("Expected a timeout")
+        } catch is BackupError {
+            expect(ProcessInfo.processInfo.systemUptime - start < 5)
+        }
     }
 
     func testStopRunningProcess() {

@@ -2,6 +2,7 @@ import Foundation
 
 struct JobRunner {
     enum Event {
+        case scanning(Int)
         case comparison(Comparison, incomplete: Bool, copyStartedAt: TimeInterval?)
         case progress(Transfer, startedAt: TimeInterval)
         case preferences
@@ -56,19 +57,27 @@ struct JobRunner {
                 try paths.check()
             }
             var result = Comparison()
-            let dryCode = try rsync.run(rsync.arguments(source: paths.source.url,
-                                                        destination: destination, dryRun: true, filters: filters), control: control) { line in
-                result.add(line, destination: destination)
-                report += line + "\n"
+            let arguments = rsync.arguments(source: paths.source.url, destination: destination, dryRun: true,
+                                           filters: filters, includeUnchanged: true)
+            var lastScanUpdate: TimeInterval = 0
+            let dryCode = try rsync.run(arguments, control: control, idleTimeout: 300) { line in
+                guard let item = ItemChange(line) else {
+                    report += line + "\n"
+                    return
+                }
+                if !item.isUnchanged { report += line + "\n" }
+                guard item.isFile else { return }
+                result.add(item, destination: destination)
+                let now = ProcessInfo.processInfo.systemUptime
+                if now - lastScanUpdate >= 0.25 {
+                    lastScanUpdate = now
+                    event(.scanning(result.new + result.changed + result.unchanged))
+                }
             }
             guard [0, 23, 24].contains(dryCode) else {
                 throw BackupError(L("rsync comparison failed (exit code \(dryCode)).", "rsync-Vergleich fehlgeschlagen (Exit-Code \(dryCode))."))
             }
-            let countIncomplete = try result.countUnchanged(in: paths.source.url, control: control, exclusions: exclusions) { path, error in
-                report += "\(path.path): \(error.localizedDescription)\n"
-                if BackupAccess.permissionError(error) { report += "Permission denied while enumerating source.\n" }
-            }
-            let incomplete = dryCode != 0 || countIncomplete
+            let incomplete = dryCode != 0
             try control.checkpoint()
             if let resolve {
                 try resolve.validateRoot()

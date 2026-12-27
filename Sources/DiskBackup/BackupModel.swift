@@ -398,6 +398,7 @@ final class BackupModel: ObservableObject {
         stopMessage = nil
         activeIndex = index
         jobs[index].phase = .comparing
+        jobs[index].detail = L("Waiting for the first file list from rsync…", "Warte auf die erste Dateiliste von rsync …")
         jobs[index].comparison = nil
         jobs[index].completePlan = false
         let paths = BackupPaths(source: jobs[index].volume, target: target)
@@ -420,6 +421,8 @@ final class BackupModel: ObservableObject {
 
     private func apply(_ event: JobRunner.Event, at index: Int, control: RunControl) {
         switch event {
+        case let .scanning(count):
+            jobs[index].detail = L("\(count.formatted()) files compared", "\(count.formatted()) Dateien verglichen")
         case let .comparison(result, incomplete, copyStartedAt):
             jobs[index].comparison = result
             jobs[index].completePlan = !incomplete
