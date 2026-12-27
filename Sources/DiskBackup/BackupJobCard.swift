@@ -74,13 +74,7 @@ struct BackupJobCard: View {
                     Text(L("\(job.transfer.completedFiles.formatted()) files copied", "\(job.transfer.completedFiles.formatted()) Dateien kopiert"))
                         .font(.headline.monospacedDigit())
                 }
-                if !job.transfer.file.isEmpty {
-                    Label(job.volume.url.appendingPathComponent(job.transfer.file).path, systemImage: "doc")
-                        .font(.system(.caption, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .textSelection(.enabled)
-                }
+                fileActivity
                 if let fraction = job.fraction {
                     HStack {
                         ProgressView(value: fraction).tint(job.phase.tint)
@@ -101,6 +95,9 @@ struct BackupJobCard: View {
             } else if job.phase == .ready, job.comparison?.bytes ?? 0 > 0 {
                 Text(L("A time estimate will appear once the transfer rate is known.", "Zeitschätzung sobald die Transferrate bekannt ist.")).font(.caption).foregroundStyle(.secondary)
             }
+            if job.phase == .comparing || job.phase == .verifying {
+                fileActivity
+            }
             if !paused && (job.phase == .comparing || job.phase == .verifying) {
                 ProgressView().tint(job.phase.tint).accessibilityLabel(job.phase.text)
             }
@@ -116,6 +113,35 @@ struct BackupJobCard: View {
         .background(job.phase.tint.opacity(0.055), in: RoundedRectangle(cornerRadius: 11))
         .overlay {
             RoundedRectangle(cornerRadius: 11).strokeBorder(job.phase.tint.opacity(0.22))
+        }
+    }
+
+    @ViewBuilder private var fileActivity: some View {
+        if let activity = job.activity, !job.showPreferences {
+            TimelineView(.periodic(from: .now, by: 0.25)) { _ in
+                let item = activity.snapshot
+                let age = max(0, activeTime() - item.time)
+                VStack(alignment: .leading, spacing: 3) {
+                    if item.path.isEmpty {
+                        Text(L("Waiting for rsync to report a path…", "Warte auf die erste Pfadangabe von rsync …"))
+                    } else {
+                        let path = job.volume.url.appendingPathComponent(item.path, isDirectory: item.path.hasSuffix("/")).path
+                            .replacingOccurrences(of: "\n", with: "␊").replacingOccurrences(of: "\r", with: "␍")
+                        Text(item.transferring && age < 5
+                             ? L("Copying", "Kopiere") : L("Last path reported by rsync", "Zuletzt von rsync gemeldeter Pfad"))
+                        Text(verbatim: path)
+                            .font(.system(.caption, design: .monospaced))
+                            .lineLimit(1).truncationMode(.middle)
+                            .help(path).textSelection(.enabled)
+                    }
+                    if !paused && age >= 5 {
+                        Text(L("No new file or progress update for \(duration(age))",
+                               "Seit \(duration(age)) keine neue Datei- oder Fortschrittsmeldung"))
+                            .monospacedDigit()
+                    }
+                }
+                .font(.caption).foregroundStyle(.secondary)
+            }
         }
     }
 

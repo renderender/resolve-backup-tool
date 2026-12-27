@@ -1,6 +1,37 @@
 import Foundation
 
+// Keep only the latest item. A fast scan must not queue a UI event per path.
+final class FileActivity: @unchecked Sendable {
+    struct Snapshot {
+        var path = ""
+        var transferring = false
+        var time: TimeInterval
+    }
+
+    private let lock = NSLock()
+    private var latest = Snapshot(time: ProcessInfo.processInfo.systemUptime)
+
+    var snapshot: Snapshot {
+        lock.lock()
+        defer { lock.unlock() }
+        return latest
+    }
+
+    func record(_ item: ItemChange?, at time: TimeInterval, transferring: Bool = false) {
+        lock.lock()
+        defer { lock.unlock() }
+        latest = Snapshot(path: item?.relativePath ?? "", transferring: transferring, time: time)
+    }
+
+    func progress(at time: TimeInterval) {
+        lock.lock()
+        defer { lock.unlock() }
+        latest.time = time
+    }
+}
+
 struct JobRunner {
+    var activity = FileActivity()
     enum Event {
         case scanning(Int)
         case comparison(Comparison, incomplete: Bool, copyStartedAt: TimeInterval?)
@@ -65,6 +96,7 @@ struct JobRunner {
                     report += line + "\n"
                     return
                 }
+                activity.record(item, at: control.activeTime)
                 if !item.isUnchanged { report += line + "\n" }
                 guard item.isFile else { return }
                 result.add(item, destination: destination)
@@ -87,7 +119,10 @@ struct JobRunner {
                 try paths.check()
             }
             let startedAt = control.activeTime
-            if copy { copyStartedAt = startedAt }
+            if copy {
+                copyStartedAt = startedAt
+                activity.record(nil, at: startedAt)
+            }
             event(.comparison(result, incomplete: incomplete, copyStartedAt: copyStartedAt))
             guard copy else {
                 let message = incomplete ? L("Some entries could not be read during comparison. See the log for details.", "Einige Einträge konnten beim Vergleich nicht gelesen werden. Details stehen im Protokoll.") :
@@ -98,8 +133,15 @@ struct JobRunner {
             report += L("\nBackup\n", "\nSicherung\n")
             var lastUpdate: TimeInterval = 0
             let code = try rsync.run(rsync.arguments(source: paths.source.url,
-                                                     destination: destination, dryRun: false, filters: filters), control: control) { line in
-                let updated = progress.update(line)
+                                                     destination: destination, dryRun: false, filters: filters,
+                                                     includeUnchanged: true), control: control) { line in
+                let item = ItemChange(line)
+                if let item {
+                    activity.record(item, at: control.activeTime, transferring: item.transfersData)
+                    if item.isUnchanged { return }
+                }
+                let updated = progress.update(line, item: item)
+                if updated && item == nil { activity.progress(at: control.activeTime) }
                 if !updated || line.hasPrefix("DB|") { report += line + "\n" }
                 let now = ProcessInfo.processInfo.systemUptime
                 if updated, now - lastUpdate >= 0.1 {
@@ -120,8 +162,9 @@ struct JobRunner {
                 if verify {
                     if let resolve { try resolve.validateRoot() } else { try paths.check() }
                     report += L("\nChecksum verification\n", "\nVerifizierung per Prüfsumme\n")
+                    activity.record(nil, at: control.activeTime)
                     event(.verification(progress))
-                    try rsync.verify(source: paths.source.url, destination: destination, control: control, filters: filters) {
+                    try rsync.verify(source: paths.source.url, destination: destination, control: control, filters: filters, activity: activity) {
                         report += $0 + "\n"
                     }
                     report += L("Checksum verification passed.\n", "Prüfsummenprüfung erfolgreich.\n")

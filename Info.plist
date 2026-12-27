@@ -10,8 +10,8 @@
     <key>CFBundleDisplayName</key><string>Resolve Backup Tool</string>
     <key>CFBundleIconFile</key><string>DiskBackup.icns</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>2.7</string>
-    <key>CFBundleVersion</key><string>18</string>
+    <key>CFBundleShortVersionString</key><string>2.8</string>
+    <key>CFBundleVersion</key><string>19</string>
     <key>LSMinimumSystemVersion</key><string>13.0</string>
     <key>NSRemovableVolumesUsageDescription</key><string>Resolve Backup Tool reads the source drive and writes the backup to the selected destination drive.</string>
 </dict>

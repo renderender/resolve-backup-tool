@@ -10,6 +10,7 @@ struct BackupTests {
         try tests.testVerificationReminder()
         try tests.testVolumeExclusions()
         tests.testFileAndByteProgress()
+        try tests.testFileActivity()
         try tests.testResolveRestore()
         try tests.testResolvePathsFollowUserHome()
         try tests.testResolveDiscoveryAndPreview()
@@ -145,6 +146,41 @@ struct BackupTests {
             equal(try Data(contentsOf: a.appendingPathComponent("project.db")), Data("transfer".utf8))
             equal(try Data(contentsOf: b.appendingPathComponent("project.db")), Data("transfer".utf8))
             equal(try catalog.versions().count, 2)
+        }
+    }
+
+    func testFileActivity() throws {
+        try withScratch { root in
+            let source = try directory("source", in: root).url
+            let target = try directory("target", in: root).url
+            let name = "clip 01.mov"
+            try Data("footage".utf8).write(to: source.appendingPathComponent(name))
+            let activity = FileActivity()
+            let rsync = Rsync.installed
+            let args = rsync.arguments(source: source, destination: target, dryRun: false, includeUnchanged: true)
+            for copying in [true, false] {
+                var transfer = Transfer()
+                var seen = false
+                equal(try rsync.run(args) { line in
+                    let item = ItemChange(line)
+                    if let item, item.isFile {
+                        activity.record(item, at: 1, transferring: item.transfersData)
+                        equal(activity.snapshot.path, name)
+                        equal(activity.snapshot.transferring, copying)
+                        seen = true
+                    }
+                    _ = transfer.update(line, item: item)
+                }, 0)
+                expect(seen)
+                equal(transfer.completedFiles, copying ? 1 : 0)
+                equal(transfer.bytes, copying ? 7 : 0)
+            }
+            activity.record(nil, at: 2)
+            equal(activity.snapshot.path, "")
+            try rsync.verify(source: source, destination: target, control: RunControl(), activity: activity) {
+                expectFalse($0.contains(name))
+            }
+            equal(activity.snapshot.path, name)
         }
     }
 

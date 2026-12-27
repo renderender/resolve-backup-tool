@@ -30,6 +30,8 @@ final class BackupModel: ObservableObject {
         var detail = ""
         var comparison: Comparison?
         var transfer = Transfer()
+        var activity: FileActivity?
+        var showPreferences = false
         var startedAt: TimeInterval?
         var elapsed: TimeInterval?
         var sampleTime: TimeInterval = 0
@@ -398,7 +400,7 @@ final class BackupModel: ObservableObject {
         stopMessage = nil
         activeIndex = index
         jobs[index].phase = .comparing
-        jobs[index].detail = L("Waiting for the first file list from rsync…", "Warte auf die erste Dateiliste von rsync …")
+        jobs[index].detail = ""
         jobs[index].comparison = nil
         jobs[index].completePlan = false
         let paths = BackupPaths(source: jobs[index].volume, target: target)
@@ -407,6 +409,7 @@ final class BackupModel: ObservableObject {
         detail = copy ? L("Checking for changes before copying.", "Prüfe Änderungen vor dem Start.") : ""
         let runner = JobRunner(paths: paths, resolve: resolve, copy: copy, verify: runOptions.verify, control: control,
                                excludedSystemFolders: runOptions.excludedSystemFolders ?? SystemFolderExclusion.defaults)
+        jobs[index].activity = runner.activity
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let outcome = runner.run { event in
                 DispatchQueue.main.async { [weak self] in
@@ -436,8 +439,10 @@ final class BackupModel: ObservableObject {
             jobs[index].transfer = snapshot
             jobs[index].sampleTime = control.activeTime - startedAt
         case .preferences:
+            jobs[index].showPreferences = true
             jobs[index].detail = L("Backing up Resolve preferences…", "Resolve-Einstellungen werden gesichert …")
         case let .verification(snapshot):
+            jobs[index].showPreferences = false
             jobs[index].transfer = snapshot
             jobs[index].phase = .verifying
             jobs[index].detail = ""
@@ -446,6 +451,7 @@ final class BackupModel: ObservableObject {
     }
 
     private func finish(_ outcome: JobRunner.Outcome, at index: Int, copy: Bool) {
+        jobs[index].activity = nil
         let phase = outcome.phase
         let message = phase == .stopped ? (stopMessage ?? outcome.detail) : outcome.detail
         if outcome.accessDenied { accessNotice = true }

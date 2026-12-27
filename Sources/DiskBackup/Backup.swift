@@ -118,12 +118,16 @@ struct Rsync {
         return args + filters + ["--", source.path + "/", destination.path + "/"]
     }
 
-    func verify(source: URL, destination: URL, control: RunControl, filters: [String] = [], report: (String) -> Void) throws {
+    func verify(source: URL, destination: URL, control: RunControl, filters: [String] = [], activity: FileActivity? = nil, report: (String) -> Void) throws {
         var differences = 0
-        let args = arguments(source: source, destination: destination, dryRun: true, filters: filters)
+        let args = arguments(source: source, destination: destination, dryRun: true, filters: filters, includeUnchanged: activity != nil)
         let code = try run(["--checksum"] + args, control: control) { line in
+            if let item = ItemChange(line) {
+                activity?.record(item, at: control.activeTime)
+                if item.isUnchanged { return }
+                if item.requiresContentUpdate { differences += 1 }
+            }
             report(line)
-            if let item = ItemChange(line), item.requiresContentUpdate { differences += 1 }
         }
         guard code == 0 else { throw BackupError(L("Verification failed (rsync exit code \(code)).", "Verifizierung fehlgeschlagen (rsync-Exit-Code \(code)).")) }
         guard differences == 0 else {
@@ -273,7 +277,12 @@ struct Transfer {
     var bytes: Int64 { completedBytes + fileBytes }
 
     mutating func update(_ line: String) -> Bool {
-        if let item = ItemChange(line), item.transfersData {
+        update(line, item: ItemChange(line))
+    }
+
+    mutating func update(_ line: String, item: ItemChange?) -> Bool {
+        if let item {
+            guard item.transfersData else { return false }
             completedBytes += fileBytes
             fileBytes = 0
             fileSize = item.size
