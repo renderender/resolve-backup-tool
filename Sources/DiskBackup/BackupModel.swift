@@ -424,8 +424,6 @@ final class BackupModel: ObservableObject {
 
     private func apply(_ event: JobRunner.Event, at index: Int, control: RunControl) {
         switch event {
-        case let .scanning(count):
-            jobs[index].detail = L("\(count.formatted()) files compared", "\(count.formatted()) Dateien verglichen")
         case let .comparison(result, incomplete, copyStartedAt):
             jobs[index].comparison = result
             jobs[index].completePlan = !incomplete

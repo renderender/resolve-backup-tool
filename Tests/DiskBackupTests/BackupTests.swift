@@ -11,6 +11,10 @@ struct BackupTests {
         try tests.testVolumeExclusions()
         tests.testFileAndByteProgress()
         try tests.testFileActivity()
+        try tests.testReceiverActivity()
+        try tests.testIncrementalPlan()
+        try tests.testLiveMetrics()
+        try tests.testContentVerification()
         try tests.testResolveRestore()
         try tests.testResolvePathsFollowUserHome()
         try tests.testResolveDiscoveryAndPreview()
@@ -146,6 +150,178 @@ struct BackupTests {
             equal(try Data(contentsOf: a.appendingPathComponent("project.db")), Data("transfer".utf8))
             equal(try Data(contentsOf: b.appendingPathComponent("project.db")), Data("transfer".utf8))
             equal(try catalog.versions().count, 2)
+        }
+    }
+
+    func testContentVerification() throws {
+        try withScratch { root in
+            let source = try directory("source", in: root).url
+            let target = try directory("target", in: root).url
+            let media = try directory("Media", in: source).url
+            let file = media.appendingPathComponent("clip #1.mov")
+            let data = Data(repeating: 42, count: 5 * 1024 * 1024 + 17)
+            try data.write(to: file)
+            try Data().write(to: source.appendingPathComponent(".empty"))
+            let rsync = Rsync.installed
+            let filters = ["--exclude=/.Trashes/"]
+            let ignored = try directory(".Trashes", in: source).url
+            try data.write(to: ignored.appendingPathComponent("ignored"))
+            equal(try rsync.run(rsync.arguments(source: source, destination: target, dryRun: false, filters: filters)) { _ in }, 0)
+            let activity = FileActivity()
+            func verify(_ control: RunControl = RunControl()) throws {
+                activity.record(nil, at: control.activeTime)
+                try rsync.verifyContents(source: source, destination: target, control: control,
+                                         filters: filters, activity: activity) { _ in }
+            }
+            try verify()
+            let result = try unwrap(activity.snapshot.verification)
+            equal(result.files, 2)
+            equal(result.bytes, Int64(data.count))
+            equal(result.fraction, 1)
+            var half = VerificationProgress(total: 100, count: 1)
+            half.bytes = 50
+            equal(half.fraction, 0.5)
+            equal(half.files, 0)
+            let stopped = RunControl()
+            stopped.stop()
+            throwsError(try verify(stopped))
+            let copied = target.appendingPathComponent("Media/clip #1.mov")
+            let fm = FileManager.default
+            let timestamp = try unwrap(try fm.attributesOfItem(atPath: copied.path)[.modificationDate] as? Date)
+            var corrupt = data
+            corrupt[corrupt.count - 1] = 0
+            try corrupt.write(to: copied)
+            try fm.setAttributes([.modificationDate: timestamp], ofItemAtPath: copied.path)
+            throwsError(try verify())
+            equal(activity.snapshot.verification?.bytes, 4 * 1024 * 1024)
+            try fm.removeItem(at: copied)
+            throwsError(try verify())
+            try fm.createSymbolicLink(at: copied, withDestinationURL: file)
+            throwsError(try verify())
+        }
+    }
+
+    func testLiveMetrics() throws {
+        let activity = FileActivity()
+        expectNil(activity.snapshot.fraction)
+        expect(activity.listMessage("Transfer starting: 4 files"))
+        expectFalse(activity.listMessage("rsync: error: Permission denied"))
+        _ = activity.metrics(at: 0)
+        activity.record(ItemChange("DB|.d       |96|./"), at: 0.1)
+        expect(activity.receiverMessage("rsync(123): : clip: skipping: up to date", at: 0.2))
+        equal(activity.snapshot.fraction, 0.5)
+        activity.record(ItemChange("DB|.f       |23|clip"), at: 0.3)
+        equal(activity.snapshot.fraction, 0.5)
+        activity.record(ItemChange("DB|>f+++++++|30|clip 2"), at: 0.4)
+        equal(activity.metrics(at: 1).rate, 2)
+        equal(activity.snapshot.fraction, 0.75)
+        equal(activity.metrics(at: 3).rate, 0)
+        activity.record(nil, at: 4)
+        expectNil(activity.metrics(at: 4).rate)
+        expectNil(activity.snapshot.fraction)
+        var a = RsyncSample(group: getpid(), roots: [])
+        var b = a
+        a.disk = [1: (100, 200), 2: (0, 0)]
+        b.disk = [1: (2100, 200), 2: (0, 1000), 3: (500, 500)]
+        let rates = try unwrap(b.rates(from: a, interval: 2))
+        equal(rates.read, 1000)
+        equal(rates.written, 500)
+        expectNil(b.rates(from: a, interval: 0))
+        var transfer = Transfer()
+        var atTick = 0
+        let shell = Rsync(executable: "/bin/sh", modern: false)
+        let script = "echo 'DB|>f+++++++|12|one'; echo '12 100% 1MB/s 00:00:00 (xfer#1, to-check=0/1)'; sleep 2"
+        equal(try shell.run(["-c", script], activity: activity, onTick: {
+            atTick = transfer.completedFiles
+        }) { _ = transfer.update($0) }, 0)
+        equal(atTick, 1)
+    }
+
+    func testIncrementalPlan() throws {
+        try withScratch { root in
+            let rsync = Rsync.installed
+            let source = try directory("source", in: root).url
+            let target = try directory("target", in: root).url
+            let folder = try directory("media", in: source).url
+            let fm = FileManager.default
+            for i in 0..<100 {
+                try Data("same".utf8).write(to: folder.appendingPathComponent("clip-\(i)"))
+            }
+            let copy = rsync.arguments(source: source, destination: target, dryRun: false)
+            equal(try rsync.run(copy) { _ in }, 0)
+            let names = ["#clip", ";clip", "media/hidden\nclip", "media/clip-3", "media/Ü | clip", "media/.secret", "media/a\\#123"]
+            for name in names { try Data("changed".utf8).write(to: source.appendingPathComponent(name)) }
+            _ = try directory("empty", in: folder)
+            try fm.createSymbolicLink(atPath: folder.appendingPathComponent("link").path, withDestinationPath: "clip-3")
+            try Data("keep".utf8).write(to: target.appendingPathComponent("only-at-target"))
+            let dry = rsync.listOptions + rsync.arguments(source: source, destination: target, dryRun: true, includeUnchanged: true)
+            var plan = TransferPlan()
+            expectFalse(plan.canSkipCopy(complete: true))
+            plan.observe(ItemChange("DB|.d       |96|./"))
+            expect(plan.canSkipCopy(complete: true))
+            expectFalse(plan.canSkipCopy(complete: false))
+            var result = Comparison()
+            plan = TransferPlan()
+            let activity = FileActivity()
+            equal(try rsync.run(dry) { line in
+                if activity.listMessage(line) { return }
+                let item = ItemChange(line)
+                activity.record(item, at: 0)
+                plan.observe(item)
+                if let item { result.add(item, destination: target) }
+            }, 0)
+            if !rsync.modern { equal(activity.snapshot.fraction, 1) }
+            equal(result.unchanged, 99)
+            expectNil(plan.writeIfUseful(unchanged: 99, complete: false))
+            let list = try unwrap(plan.writeIfUseful(unchanged: result.unchanged, complete: true))
+            defer { try? fm.removeItem(at: list.deletingLastPathComponent()) }
+            let fast = rsync.arguments(source: source, destination: target, dryRun: false,
+                                       filters: TransferPlan.options(list), includeUnchanged: true)
+            var transfer = Transfer()
+            equal(try rsync.run(fast) { line in
+                expectFalse(line.contains("media/clip-99"))
+                _ = transfer.update(line)
+            }, 0)
+            equal(transfer.completedFiles, names.count)
+            for name in names { equal(try Data(contentsOf: target.appendingPathComponent(name)), Data("changed".utf8)) }
+            expect(fm.fileExists(atPath: target.appendingPathComponent("media/empty").path))
+            equal(try fm.destinationOfSymbolicLink(atPath: target.appendingPathComponent("media/link").path), "clip-3")
+            equal(try Data(contentsOf: target.appendingPathComponent("only-at-target")), Data("keep".utf8))
+            try rsync.verify(source: source, destination: target, control: RunControl()) { _ in }
+            plan.observe(nil)
+            expectNil(plan.writeIfUseful(unchanged: 99, complete: true))
+        }
+    }
+
+    func testReceiverActivity() throws {
+        let activity = FileActivity()
+        expectFalse(activity.receiverMessage("rsync(123): error: Permission denied", at: 1))
+        expect(activity.receiverMessage("rsync(123): : folder/one: two.mov: skipping: up to date", at: 2))
+        equal(activity.snapshot.path, "folder/one: two.mov")
+        equal(activity.snapshot.unchanged, 1)
+        activity.record(nil, at: 3)
+        equal(activity.snapshot.unchanged, 0)
+        try withScratch { root in
+            let source = try directory("source", in: root).url.resolvingSymlinksInPath()
+            let target = try directory("target", in: root).url
+            let file = source.appendingPathComponent("clip 01.mov")
+            try Data("footage".utf8).write(to: file)
+            let rsync = Rsync.installed
+            if !rsync.modern {
+                let args = ["-vvv"] + rsync.arguments(source: source, destination: target, dryRun: false, includeUnchanged: true)
+                for pass in 0...1 {
+                    var transfer = Transfer()
+                    equal(try rsync.run(args) { line in
+                        if !activity.receiverMessage(line, at: 4) { _ = transfer.update(line) }
+                    }, 0)
+                    equal(transfer.completedFiles, 1 - pass)
+                    equal(activity.snapshot.unchanged, pass)
+                }
+            }
+            let shell = Rsync(executable: "/bin/sh", modern: false)
+            equal(try shell.run(["-c", "exec 3< \"$1\"; sleep 2", "test", file.path],
+                                activity: activity, roots: [source.path]) { _ in }, 0)
+            equal(activity.snapshot.openFile.map { URL(fileURLWithPath: $0).resolvingSymlinksInPath().path }, file.path)
         }
     }
 

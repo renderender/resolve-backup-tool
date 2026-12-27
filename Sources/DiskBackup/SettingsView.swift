@@ -123,6 +123,7 @@ struct BackupSettingsView: View {
 struct TargetDriveView: View {
     @AppStorage(AppLanguage.storageKey) private var selectedLanguage = AppLanguage.english
     let volume: Volume?
+    let busy: Bool
     let detail: String
     let accessibilityTitle: String
     let choose: () -> Void
@@ -154,7 +155,8 @@ struct TargetDriveView: View {
                 Text(L("Storage information unavailable", "Speicherplatz nicht verfügbar")).font(.caption).foregroundStyle(.secondary)
             }
         }
-        .task(id: volume) {
+        .task(id: busy ? nil : volume) {
+            guard !busy else { return }
             capacity = nil
             loaded = false
             guard let volume else { return }

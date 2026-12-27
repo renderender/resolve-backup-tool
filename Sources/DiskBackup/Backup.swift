@@ -104,6 +104,8 @@ struct Rsync {
         return Rsync(executable: "/usr/bin/rsync", modern: false)
     }
 
+    var listOptions: [String] { modern ? [] : ["-v"] }
+
     func arguments(source: URL, destination: URL, dryRun: Bool, filters: [String] = [],
                    includeUnchanged: Bool = false) -> [String] {
         // openrsync supports -ii but ignores a repeated --itemize-changes.
@@ -121,7 +123,8 @@ struct Rsync {
     func verify(source: URL, destination: URL, control: RunControl, filters: [String] = [], activity: FileActivity? = nil, report: (String) -> Void) throws {
         var differences = 0
         let args = arguments(source: source, destination: destination, dryRun: true, filters: filters, includeUnchanged: activity != nil)
-        let code = try run(["--checksum"] + args, control: control) { line in
+        let code = try run((activity == nil ? [] : listOptions) + ["--checksum"] + args, control: control, activity: activity, roots: [source.path, destination.path]) { line in
+            if !modern && activity?.listMessage(line) == true { return }
             if let item = ItemChange(line) {
                 activity?.record(item, at: control.activeTime)
                 if item.isUnchanged { return }
@@ -136,7 +139,8 @@ struct Rsync {
     }
 
     func run(_ arguments: [String], control: RunControl = RunControl(),
-             idleTimeout: TimeInterval? = nil, line: (String) -> Void) throws -> Int32 {
+             idleTimeout: TimeInterval? = nil, activity: FileActivity? = nil, roots: [String] = [],
+             onTick: () -> Void = {}, line: (String) -> Void) throws -> Int32 {
         let pipe = Pipe()
         let child = try control.spawn { try start(arguments, pipe: pipe) }
         pipe.fileHandleForWriting.closeFile()
@@ -151,23 +155,34 @@ struct Rsync {
         let descriptor = pipe.fileHandleForReading.fileDescriptor
         var buffer = [UInt8](repeating: 0, count: 16_384)
         var lastOutput = control.activeTime
+        var sampleTime = lastOutput
+        var previous = activity.map { _ in RsyncSample(group: child, roots: []) }
         var readiness = pollfd(fd: descriptor, events: Int16(POLLIN), revents: 0)
         while true {
-            if let idleTimeout {
+            if idleTimeout != nil || activity != nil {
                 let ready = Darwin.poll(&readiness, 1, 1000)
                 if ready < 0 {
                     if errno == EINTR { continue }
                     throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
                 }
+                let now = control.activeTime
+                if let activity, now - sampleTime >= 0.95 {
+                    try control.checkpoint()
+                    let current = RsyncSample(group: child, roots: ready == 0 ? roots : [])
+                    activity.sample(current, previous: previous, interval: now - sampleTime)
+                    previous = current
+                    sampleTime = now
+                    onTick()
+                }
                 if ready == 0 {
                     try control.checkpoint()
-                    if control.activeTime - lastOutput >= idleTimeout {
+                    if let idleTimeout, control.activeTime - lastOutput >= idleTimeout {
                         throw BackupError(L("Comparison stopped after five minutes without rsync output. Check the source and destination drives.",
                                             "Vergleich nach fünf Minuten ohne rsync-Ausgabe beendet. Prüfe Quell- und Ziellaufwerk."))
                     }
                     continue
                 }
-                lastOutput = control.activeTime
+                lastOutput = now
             }
             let count = Darwin.read(descriptor, &buffer, buffer.count)
             if count == 0 { break }

@@ -6,10 +6,27 @@ final class FileActivity: @unchecked Sendable {
         var path = ""
         var transferring = false
         var time: TimeInterval
+        var unchanged = 0
+        var checking = false
+        var openFile: String?
+        var activity: String?
+        var verification: VerificationProgress?
+        var io: RsyncSample.Rates?
+        var expectedEntries: Int?
+        var entries = 0
+        var files = 0
+        var reportedUnchanged = 0
+        var checked: Int { files + max(0, unchanged - reportedUnchanged) }
+        var processedEntries: Int { entries + max(0, unchanged - reportedUnchanged) }
+        var fraction: Double? {
+            guard let total = expectedEntries, total > 0, processedEntries <= total else { return nil }
+            return Double(processedEntries) / Double(total)
+        }
     }
 
     private let lock = NSLock()
     private var latest = Snapshot(time: ProcessInfo.processInfo.systemUptime)
+    private var samples: [(time: TimeInterval, files: Int)] = []
 
     var snapshot: Snapshot {
         lock.lock()
@@ -17,10 +34,91 @@ final class FileActivity: @unchecked Sendable {
         return latest
     }
 
+    // Sample at UI refresh cadence. Paused time is removed by RunControl.
+    func metrics(at now: TimeInterval) -> (item: Snapshot, rate: Double?) {
+        lock.lock()
+        defer { lock.unlock() }
+        if now > (samples.last?.time ?? -1) {
+            samples.append((now, latest.checked))
+        }
+        while samples.count > 1 && samples[1].time <= now - 2 { samples.removeFirst() }
+        guard let start = samples.first, now - start.time >= 0.5 else { return (latest, nil) }
+        return (latest, Double(latest.checked - start.files) / (now - start.time))
+    }
+
+    // Openrsync counts directories and links in its list as well as regular files.
+    func listMessage(_ line: String) -> Bool {
+        if line.hasPrefix("Transfer starting: "), line.hasSuffix(" files"),
+           let total = Int(line.dropFirst("Transfer starting: ".count).dropLast(6)), total > 0 {
+            lock.lock()
+            latest.expectedEntries = total
+            lock.unlock()
+            return true
+        }
+        return (line.hasPrefix("sent ") && line.hasSuffix(" bytes/sec")) ||
+            (line.hasPrefix("total size is ") && line.contains("speedup is "))
+    }
+
     func record(_ item: ItemChange?, at time: TimeInterval, transferring: Bool = false) {
         lock.lock()
         defer { lock.unlock() }
-        latest = Snapshot(path: item?.relativePath ?? "", transferring: transferring, time: time)
+        guard let item else {
+            latest = Snapshot(time: time)
+            samples.removeAll(keepingCapacity: true)
+            return
+        }
+        latest.entries += 1
+        if item.isFile {
+            latest.files += 1
+            if item.isUnchanged { latest.reportedUnchanged += 1 }
+        }
+        latest.path = item.relativePath
+        latest.transferring = transferring
+        latest.checking = false
+        latest.time = time
+        latest.openFile = nil
+        latest.activity = nil
+    }
+
+    func verifying(_ progress: VerificationProgress, at time: TimeInterval) {
+        lock.lock()
+        defer { lock.unlock() }
+        latest.path = progress.path
+        latest.files = progress.files
+        latest.time = time
+        latest.verification = progress
+    }
+
+    func sample(_ current: RsyncSample, previous: RsyncSample?, interval: TimeInterval) {
+        let rates = previous.flatMap { current.rates(from: $0, interval: interval) }
+        lock.lock()
+        defer { lock.unlock() }
+        latest.openFile = current.openFile
+        latest.io = rates
+        latest.activity = previous.flatMap { current.change(from: $0) }
+    }
+
+    // Apple's receiver reports skipped paths before the normal itemized output arrives.
+    func receiverMessage(_ line: String, at time: TimeInterval) -> Bool {
+        guard line.hasPrefix("rsync("), let end = line.firstIndex(of: ")"),
+              line[end...].hasPrefix("): : ") else { return false }
+        let message = line[end...].dropFirst(5)
+        let skipped = ": skipping: up to date"
+        let directory = ": updating directory"
+        let unchanged = message.hasSuffix(skipped)
+        if unchanged || message.hasSuffix(directory) {
+            let path = String(message.dropLast(unchanged ? skipped.count : directory.count))
+            lock.lock()
+            latest.path = path
+            latest.time = time
+            latest.checking = true
+            latest.transferring = false
+            latest.openFile = nil
+            latest.activity = nil
+            if unchanged { latest.unchanged += 1 }
+            lock.unlock()
+        }
+        return true
     }
 
     func progress(at time: TimeInterval) {
@@ -33,7 +131,6 @@ final class FileActivity: @unchecked Sendable {
 struct JobRunner {
     var activity = FileActivity()
     enum Event {
-        case scanning(Int)
         case comparison(Comparison, incomplete: Bool, copyStartedAt: TimeInterval?)
         case progress(Transfer, startedAt: TimeInterval)
         case preferences
@@ -87,12 +184,18 @@ struct JobRunner {
             } else {
                 try paths.check()
             }
+            let roots = [paths.source.path, destination.path]
             var result = Comparison()
-            let arguments = rsync.arguments(source: paths.source.url, destination: destination, dryRun: true,
+            var plan = TransferPlan()
+            let planCopy = copy && resolve == nil && FileManager.default.fileExists(atPath: destination.path)
+            let arguments = rsync.listOptions + rsync.arguments(source: paths.source.url, destination: destination, dryRun: true,
                                            filters: filters, includeUnchanged: true)
-            var lastScanUpdate: TimeInterval = 0
-            let dryCode = try rsync.run(arguments, control: control, idleTimeout: 300) { line in
-                guard let item = ItemChange(line) else {
+            let comparisonStart = control.activeTime
+            let dryCode = try rsync.run(arguments, control: control, idleTimeout: 300, activity: activity, roots: roots) { line in
+                if !rsync.modern && activity.listMessage(line) { return }
+                let parsed = ItemChange(line)
+                if planCopy { plan.observe(parsed) }
+                guard let item = parsed else {
                     report += line + "\n"
                     return
                 }
@@ -100,12 +203,10 @@ struct JobRunner {
                 if !item.isUnchanged { report += line + "\n" }
                 guard item.isFile else { return }
                 result.add(item, destination: destination)
-                let now = ProcessInfo.processInfo.systemUptime
-                if now - lastScanUpdate >= 0.25 {
-                    lastScanUpdate = now
-                    event(.scanning(result.new + result.changed + result.unchanged))
-                }
             }
+            let comparisonSeconds = String(format: "%.2f", control.activeTime - comparisonStart)
+            report += L("Comparison took \(comparisonSeconds) s · \(result.unchanged) unchanged files.\n",
+                        "Vergleich dauerte \(comparisonSeconds) s · \(result.unchanged) unveränderte Dateien.\n")
             guard [0, 23, 24].contains(dryCode) else {
                 throw BackupError(L("rsync comparison failed (exit code \(dryCode)).", "rsync-Vergleich fehlgeschlagen (Exit-Code \(dryCode))."))
             }
@@ -132,24 +233,51 @@ struct JobRunner {
 
             report += L("\nBackup\n", "\nSicherung\n")
             var lastUpdate: TimeInterval = 0
-            let code = try rsync.run(rsync.arguments(source: paths.source.url,
-                                                     destination: destination, dryRun: false, filters: filters,
-                                                     includeUnchanged: true), control: control) { line in
-                let item = ItemChange(line)
-                if let item {
-                    activity.record(item, at: control.activeTime, transferring: item.transfersData)
-                    if item.isUnchanged { return }
-                }
-                let updated = progress.update(line, item: item)
-                if updated && item == nil { activity.progress(at: control.activeTime) }
-                if !updated || line.hasPrefix("DB|") { report += line + "\n" }
-                let now = ProcessInfo.processInfo.systemUptime
-                if updated, now - lastUpdate >= 0.1 {
-                    let snapshot = progress
-                    lastUpdate = now
-                    event(.progress(snapshot, startedAt: startedAt))
-                }
+            var pendingProgress = false
+            func publishProgress() {
+                guard pendingProgress else { return }
+                pendingProgress = false
+                lastUpdate = control.activeTime
+                event(.progress(progress, startedAt: startedAt))
             }
+            let list = plan.writeIfUseful(unchanged: result.unchanged, complete: !incomplete)
+            defer {
+                if let list { try? FileManager.default.removeItem(at: list.deletingLastPathComponent()) }
+            }
+            if list != nil {
+                report += L("Using the comparison list (\(plan.count) entries).\n",
+                            "Kopiere anhand der Vergleichsliste (\(plan.count) Einträge).\n")
+            }
+            let code: Int32
+            if plan.canSkipCopy(complete: !incomplete) {
+                report += L("No changes. Skipped the copy pass.\n", "Keine Änderungen. Kopierlauf übersprungen.\n")
+                code = 0
+            } else {
+                let copyOptions = (list.map(TransferPlan.options) ?? []) + filters
+                let verboseReceiver = list == nil && !rsync.modern && rsync.executable == "/usr/bin/rsync"
+                code = try rsync.run((verboseReceiver ? ["-vvv"] : rsync.listOptions) + rsync.arguments(source: paths.source.url,
+                                                         destination: destination, dryRun: false, filters: copyOptions,
+                                                         includeUnchanged: true), control: control, activity: activity, roots: roots,
+                                     onTick: publishProgress) { line in
+                    if !rsync.modern && activity.listMessage(line) { return }
+                    if verboseReceiver && activity.receiverMessage(line, at: control.activeTime) { return }
+                    let item = ItemChange(line)
+                    if let item {
+                        activity.record(item, at: control.activeTime, transferring: item.transfersData)
+                        if item.isUnchanged { return }
+                    }
+                    let updated = progress.update(line, item: item)
+                    if updated && item == nil { activity.progress(at: control.activeTime) }
+                    if !updated || line.hasPrefix("DB|") { report += line + "\n" }
+                    if updated {
+                        pendingProgress = true
+                        if control.activeTime - lastUpdate >= 0.1 { publishProgress() }
+                    }
+                }
+                publishProgress()
+            }
+            let copySeconds = String(format: "%.2f", control.activeTime - startedAt)
+            report += L("Copy took \(copySeconds) s.\n", "Kopierlauf dauerte \(copySeconds) s.\n")
             if code == 0 {
                 try control.checkpoint()
                 if let resolve, !resolve.extras.includes.isEmpty {
@@ -164,7 +292,7 @@ struct JobRunner {
                     report += L("\nChecksum verification\n", "\nVerifizierung per Prüfsumme\n")
                     activity.record(nil, at: control.activeTime)
                     event(.verification(progress))
-                    try rsync.verify(source: paths.source.url, destination: destination, control: control, filters: filters, activity: activity) {
+                    try rsync.verifyContents(source: paths.source.url, destination: destination, control: control, filters: filters, activity: activity) {
                         report += $0 + "\n"
                     }
                     report += L("Checksum verification passed.\n", "Prüfsummenprüfung erfolgreich.\n")

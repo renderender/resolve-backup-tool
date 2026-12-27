@@ -105,7 +105,7 @@ struct BackupView: View {
                 Text(L("Drives / Folders", "Laufwerke / Ordner")).font(.caption.weight(.semibold))
             }
         } details: {
-            TargetDriveView(volume: model.target, detail: model.target?.path ?? L("No destination drive selected", "Kein Ziellaufwerk ausgewählt"),
+            TargetDriveView(volume: model.target, busy: model.busy, detail: model.target?.path ?? L("No destination drive selected", "Kein Ziellaufwerk ausgewählt"),
                             accessibilityTitle: L("Backup destination for drives and folders", "Backup-Ziel für Laufwerke und Ordner"), choose: model.chooseTarget)
         } middle: {
             Color.clear
@@ -143,7 +143,7 @@ struct BackupView: View {
             .accessibilityLabel(L("Back up the Resolve database and preferences", "Resolve-Datenbank und Einstellungen sichern"))
             .help(L("Start a Resolve backup now", "Resolve-Backup sofort starten"))
         } details: {
-            TargetDriveView(volume: model.resolveTarget,
+            TargetDriveView(volume: model.resolveTarget, busy: model.busy,
                             detail: model.resolveTarget.map { $0.url.appendingPathComponent("DR_Backup").path }
                                 ?? L("No Resolve destination selected", "Kein Resolve-Ziel ausgewählt"),
                             accessibilityTitle: L("Resolve backup destination", "Backup-Ziel für Resolve"),
@@ -226,7 +226,7 @@ struct BackupView: View {
     private func overallBar(_ progress: BackupModel.OverallProgress) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             HStack {
-                Text(L("Overall progress", "Gesamtfortschritt")).fontWeight(.semibold)
+                Text(progress.bytes == nil ? L("Job queue", "Warteschlange") : L("Overall transfer", "Gesamte Übertragung")).fontWeight(.semibold)
                 Text(L("\(progress.finished) / \(progress.total) jobs completed", "\(progress.finished) / \(progress.total) Jobs abgeschlossen"))
                 if let bytes = progress.bytes {
                     Text("· \(formatBytes(bytes.done)) / \(formatBytes(bytes.total))")

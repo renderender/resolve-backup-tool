@@ -36,6 +36,10 @@ Setup is locally signed and is not notarized by Apple. The app starts in English
 
 With a destination named `BACKUP`, the contents of `/Volumes/FOOTAGE/` go to `/Volumes/BACKUP/FOOTAGE/`. The folder structure is preserved. Files already on the destination can be updated when they have the same relative path. Files found only on the destination are kept. Source and destination must be on different drives.
 
+For incremental backups, the app uses the current run’s comparison to copy changed entries directly when the list is small relative to the unchanged files. An incomplete comparison or an unusable list triggers a full rsync pass. If nothing changed, the app can skip copying. Enabled checksum verification still checks the full source. Keep the source and destination stable during a run. Files added or changed after comparison may need another run. The log shows comparison and copy times separately.
+
+During full verification of a queued backup, rsync first checks the file list and sizes. The app then compares SHA-256 checksums of matching blocks on both drives. The progress bar counts each matching block once, including blocks of large files still in progress. The file counter advances after a whole file passes. The rate shows verified bytes per second. A mismatch stops the job and identifies the affected path in the log.
+
 The standard comparison uses file size and modification time. In **Settings**, you can enable full verification after each copy. If full verification is off, the app suggests a one-time verification after ten successful drive or folder backup runs. Full verification reads unchanged files on both sides and can take time with large media collections.
 
 The Spotlight index and macOS and Windows trash folders at a source drive’s root are excluded by default. Each exclusion can be changed individually and applies to comparison, copying, and verification. Ejecting external drives and putting the Mac to sleep after a successful run are optional. The app can direct you to System Settings if macOS denies access. Some locations also require the appropriate file permissions for your account.
